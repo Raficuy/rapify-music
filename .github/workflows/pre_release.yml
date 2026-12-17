@@ -1,0 +1,79 @@
+name: Test, Build and Pre Release apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'RapiFy v2.0.0-beta'
+        required: true
+        default: 'v2.0.0-beta'
+
+permissions:
+  contents: write
+
+env:
+  PROPERTIES_PATH: "./android/key.properties"
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf "$AGENT_TOOLSDIRECTORY/CodeQL"
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          df -h
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: '17.x'
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+
+      - name: Generate keystore & signing config
+        run: |
+          keytool -genkeypair -v -keystore android/app/key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias rapify -storepass rapify123 -keypass rapify123 -dname "CN=RapiFy, OU=Dev, O=RapiFy, L=ID, S=ID, C=ID"
+          printf 'keyPassword=rapify123\nstorePassword=rapify123\nkeyAlias=rapify\n' > "$PROPERTIES_PATH"
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze .
+
+      - name: Build arm64 APK
+        run: flutter build apk --release --split-per-abi --target-platform="android-arm64" --flavor github
+
+      - name: Release arm64 APK
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_name: ${{ github.repository }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          file: build/app/outputs/flutter-apk/app-arm64-v8a-github-release.apk
+          asset_name: RapiFy-arm64-v8a.apk
+          tag: ${{ inputs.tag }}
+          prerelease: true
+          overwrite: true
+          body: |
+            **New RapiFy Pre-Release!**
+
+            Build pre-release / [BETA] untuk mencoba versi terbaru sebelum rilis stabil. Versi ini masih dalam tahap pengembangan dan mungkin masih mengandung bug atau crash.
